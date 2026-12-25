@@ -18,13 +18,14 @@ PRODUCTS="$(swift build --show-bin-path)"
 echo "==> Compiling preview app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
+# Every production source except the real engine, which the fake one replaces.
+SOURCES=()
+for file in Sources/OnDeviceTranslate/*.swift; do
+  [ "$(basename "$file")" = "AppleTranslationService.swift" ] || SOURCES+=("$file")
+done
 xcrun swiftc -parse-as-library -swift-version 6 -target "$(uname -m)-apple-macos26.0" \
     -I "$PRODUCTS" "$PRODUCTS/TranslateCore.o" \
-    Sources/OnDeviceTranslate/OnDeviceTranslateApp.swift \
-    Sources/OnDeviceTranslate/TranslatorView.swift \
-    Sources/OnDeviceTranslate/NativeTextEditor.swift \
-    Sources/OnDeviceTranslate/LanguageSetupView.swift \
-    Tests/NativeUIHarness/PreviewService.swift \
+    "${SOURCES[@]}" Tests/NativeUIHarness/PreviewService.swift \
     -o "$APP/Contents/MacOS/OnDeviceTranslate"
 
 cp Resources/Info.plist "$APP/Contents/Info.plist"

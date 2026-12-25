@@ -5,7 +5,7 @@ A small native Mac window for translation between Dutch, English, and Turkish, u
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
-    <img src="docs/screenshot-light.png" width="560" alt="Translate window: Dutch text in the top pane, its English translation in the tinted lower pane, with a swap button between them">
+    <img src="docs/screenshot-light.png" width="560" alt="Translate window: Dutch text above, its English translation in blue below, and a strip between them for choosing languages and swapping">
   </picture>
 </p>
 
@@ -45,13 +45,31 @@ The build creates an ad hoc signed development app in `build/Translate.app` (the
 
 ## Language packs
 
-In **System Settings → General → Language & Region → Translation Languages**, download the languages you want to use: Dutch, English, and Turkish. Apple requires internet access for that setup step outside the app. Return to Translate and click **Check Again** (or **Open System Settings** from the setup screen). Packs are shared with other apps on the Mac.
+In **System Settings → General → Language & Region → Translation Languages**, download the languages you want to use: Dutch, English, and Turkish. Apple requires internet access for that setup step outside the app. Translate marks a language whose pack is missing and links to System Settings; when you return, it checks again and translates the text you left. Packs are shared with other apps on the Mac.
 
 Translate itself uses `TranslationSession(installedSource:target:)`, which cannot request language downloads. Its App Sandbox entitlements grant no incoming or outgoing network access. There are no accounts, telemetry, cloud fallback, or saved translation history; text stays in memory until the window closes. Copy writes text to the normal macOS clipboard, which is managed by the system and other clipboard apps.
 
 ## Use
 
-Choose the source and target languages from the menus beside their labels. Any two different languages among Dutch, English, and Turkish can be selected. Type or paste into the top field; translation starts automatically after you pause for half a second. Changing languages or swapping also translates automatically once the selected packs are checked. The **Translate** button and **Command Return** start translation immediately. Editing or clearing cancels pending work and discards outdated results. Copy the result with the button or **Shift Command C**. The center button swaps the selected languages (**Shift Command S**), using a successful translation as the new source. **Command K** clears both fields. The window follows the system's light or dark appearance by default; choose **Light** or **Dark** from the appearance button in the toolbar or **View → Appearance** to override it. The choice is remembered between launches. The source editor supports normal selection, multiline text, undo, and paste; translated text is selectable.
+Type or paste into the top pane. The translation appears below after you pause for half a second, in the color of its language: orange for Dutch, blue for English, turquoise for Turkish. While a new translation is on its way the previous one stays visible, dimmed.
+
+- **Languages:** pick the source and target in the strip between the panes. Choosing the language already used on the other side swaps the two.
+- **Text size** follows the length of the text, from 56 points for a word to 17 for a long letter.
+- **Wide window:** from 760 points wide, the panes sit side by side.
+- **Compare:** point at a sentence to highlight its counterpart. If the engine merged sentences, the whole paragraph is highlighted instead.
+- **Appearance** follows the system; override it in **View → Appearance**.
+
+| Shortcut | Action |
+| --- | --- |
+| Hold ⌘ | Show shortcuts on the controls |
+| ⌘1 ⌘2 ⌘3 | Translate to Dutch, English, Turkish |
+| ⌥⌘1 ⌥⌘2 ⌥⌘3 | Translate from Dutch, English, Turkish |
+| ⇧⌘S | Swap languages, using the translation as the new source |
+| ⇧⌘C | Copy translation |
+| ⌘K | Clear |
+| ⌘↩ | Translate without waiting |
+
+Apple's Writing Tools are turned off in this app, because they can send text to a server.
 
 ## Tests
 
@@ -59,7 +77,7 @@ Choose the source and target languages from the menus beside their labels. Any t
 swift test
 ```
 
-Tests cover automatic translation after a typing pause, cancellation, manual translation without duplicate requests, automatic language changes and swaps, all six language directions, Turkish characters, request races, failed translations, removed/missing packs, empty input, clear, and multiline text. They use a controlled service because Apple's actual models depend on each Mac's installed language packs. A successful test run does not prove real engine availability or native keyboard behavior; those require testing the packaged app.
+Tests cover automatic translation after a typing pause, cancellation, manual translation without duplicate requests, automatic language changes and swaps, all six language directions, keeping the last translation visible without letting it be copied, naming the missing pack, text sizing, sentence matching, Turkish characters, request races, failed translations, removed/missing packs, empty input, clear, and multiline text. They use a controlled service because Apple's actual models depend on each Mac's installed language packs. A successful test run does not prove real engine availability or native keyboard behavior; those require testing the packaged app.
 
 Apple references: [installed-language sessions](https://developer.apple.com/documentation/translation/translationsession/init(installedsource:target:)), [language availability](https://developer.apple.com/documentation/translation/languageavailability/status), [download languages on Mac](https://support.apple.com/guide/mac-help/translate-text-mchldd8b3c15/mac).
 

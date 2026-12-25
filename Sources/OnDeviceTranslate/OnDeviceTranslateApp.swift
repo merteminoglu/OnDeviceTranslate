@@ -11,13 +11,13 @@ struct OnDeviceTranslateApp: App {
     var body: some Scene {
         Window("Translate", id: "translate") {
             TranslatorView(model: model)
-                .frame(minWidth: 420, minHeight: 510)
+                .frame(minWidth: 420, minHeight: 420) // plus the title bar
                 .onChange(of: appearance, initial: true) { _, value in
                     NSApp.appearance = value.nsAppearance
                 }
         }
-        .windowToolbarStyle(.unifiedCompact)
-        .defaultSize(width: 540, height: 560)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 600, height: 580)
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(replacing: .newItem) {}
@@ -38,10 +38,26 @@ struct OnDeviceTranslateApp: App {
                 Button("Clear Text") { model.clear() }
                     .keyboardShortcut("k", modifiers: .command)
                 Divider()
+                Menu("Translate From") {
+                    languageButtons(selected: model.direction.sourceLanguage, modifiers: [.command, .option], select: model.selectSource)
+                }
+                Menu("Translate To") {
+                    languageButtons(selected: model.direction.targetLanguage, modifiers: .command, select: model.selectTarget)
+                }
+                Divider()
                 Button("Copy Translation") { copyTranslation(model) }
                     .keyboardShortcut("c", modifiers: [.command, .shift])
                     .disabled(!model.canCopy)
             }
+        }
+    }
+
+    private func languageButtons(
+        selected: TranslationLanguage, modifiers: EventModifiers, select: @escaping (TranslationLanguage) -> Void
+    ) -> some View {
+        ForEach(TranslationLanguage.allCases) { language in
+            Toggle(language.name, isOn: Binding(get: { language == selected }, set: { _ in select(language) }))
+                .keyboardShortcut(KeyEquivalent(language.key), modifiers: modifiers)
         }
     }
 }

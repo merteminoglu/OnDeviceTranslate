@@ -6,6 +6,7 @@ import Testing
 @MainActor
 private final class ControlledService: TranslationService {
     var packState: PackAvailability = .installed
+    var installedLanguages: Set<TranslationLanguage>?
     var translations: [(text: String, direction: TranslationDirection, continuation: CheckedContinuation<String, any Error>)] = []
     var delayAvailability = false
     var checks: [(direction: TranslationDirection, continuation: CheckedContinuation<PackAvailability, Never>)] = []
@@ -13,6 +14,9 @@ private final class ControlledService: TranslationService {
     func availability(for direction: TranslationDirection) async -> PackAvailability {
         if delayAvailability {
             return await withCheckedContinuation { checks.append((direction, $0)) }
+        }
+        if let installedLanguages {
+            return installedLanguages.isSuperset(of: [direction.sourceLanguage, direction.targetLanguage]) ? .installed : .needsDownload
         }
         return packState
     }
@@ -237,7 +241,6 @@ struct TranslationModelTests {
         let model = await ready()
         model.updateSource(" \n\t ")
         #expect(!model.canTranslate)
-        #expect(model.wordCount == 0)
     }
 
     @Test func successfulTranslationPreservesMultilineInput() async throws {
@@ -253,7 +256,6 @@ struct TranslationModelTests {
         #expect(model.translatedText == "Hello.\nHow are you?")
         #expect(model.canCopy)
         #expect(!model.isTranslating)
-        #expect(model.wordCount == 4)
     }
 
     @Test(arguments: [PackAvailability.needsDownload, .unsupported])
@@ -386,5 +388,160 @@ struct TranslationModelTests {
         #expect(model.availability == .installed)
         #expect(model.translatedText == "Hello")
         #expect(!model.isTranslating)
+    }
+
+    // MARK: - Keeping the last translation on screen
+
+    private func translated(_ service: ControlledService, _ text: String = "Hallo", _ result: String = "Hello") async throws -> TranslationModel {
+        let model = await ready(service)
+        model.updateSource(text)
+        let task = Task { await model.translate() }
+        try await waitForRequest(service)
+        service.translations[0].continuation.resume(returning: result)
+        await task.value
+        return model
+    }
+
+    @Test func editingKeepsLastTranslationAsStaleButNotCopyable() async throws {
+        let model = try await translated(ControlledService())
+        #expect(model.staleTranslation.isEmpty)
+        model.updateSource("Hallo w")
+        model.updateSource("Hallo we")
+        #expect(model.staleTranslation == "Hello")
+        #expect(model.translatedText.isEmpty)
+        #expect(!model.canCopy)
+    }
+
+    @Test func newResultReplacesStaleTranslation() async throws {
+        let service = ControlledService()
+        let model = try await translated(service)
+        model.updateSource("Dag")
+        let task = Task { await model.translate() }
+        try await waitForRequest(service, count: 2)
+        #expect(model.staleTranslation == "Hello")
+        service.translations[1].continuation.resume(returning: "Bye")
+        await task.value
+        #expect(model.translatedText == "Bye")
+        #expect(model.staleTranslation.isEmpty)
+    }
+
+    @Test func failureRemovesStaleTranslation() async throws {
+        let service = ControlledService()
+        let model = try await translated(service)
+        model.updateSource("Dag")
+        let task = Task { await model.translate() }
+        try await waitForRequest(service, count: 2)
+        service.translations[1].continuation.resume(throwing: TestFailure.engineFailed)
+        await task.value
+        #expect(model.errorMessage != nil)
+        #expect(model.staleTranslation.isEmpty)
+    }
+
+    @Test func clearingRemovesStaleTranslation() async throws {
+        let model = try await translated(ControlledService())
+        model.updateSource("Dag")
+        model.clear()
+        #expect(model.staleTranslation.isEmpty)
+    }
+
+    @Test func erasingAllTextRemovesStaleTranslation() async throws {
+        let model = try await translated(ControlledService())
+        model.updateSource("H")
+        model.updateSource(" ")
+        #expect(model.staleTranslation.isEmpty)
+    }
+
+    @Test func swapShowsOldSourceUntilTheNewResultArrives() async throws {
+        let model = try await translated(ControlledService())
+        model.swap()
+        #expect(model.sourceText == "Hello")
+        #expect(model.staleTranslation == "Hallo")
+        #expect(!model.canCopy)
+    }
+
+    @Test func missingPacksRemoveStaleTranslation() async throws {
+        let service = ControlledService()
+        let model = try await translated(service)
+        model.selectTarget(.turkish)
+        #expect(model.staleTranslation == "Hello")
+        service.packState = .needsDownload
+        await model.refreshAvailability()
+        #expect(model.staleTranslation.isEmpty)
+    }
+
+    // MARK: - Language changes
+
+    // The half-second pause is for typing; a language click is a finished decision.
+    @Test func languageChangeTranslatesWithoutTypingPause() async throws {
+        let service = ControlledService()
+        let model = try await translated(service)
+        model.selectTarget(.turkish)
+        await model.refreshAvailability()
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(service.translations.count == 2)
+        for request in service.translations.dropFirst() { request.continuation.resume(returning: "Merhaba") }
+    }
+
+    // MARK: - Missing packs
+
+    @Test func packProblemStaysVisibleWhileRechecking() async {
+        let service = ControlledService()
+        service.packState = .needsDownload
+        let model = await ready(service)
+        #expect(model.packProblem == .needsDownload)
+        service.delayAvailability = true
+        let check = Task { await model.refreshAvailability() }
+        while service.checks.isEmpty { await Task.yield() }
+        #expect(model.availability == .checking)
+        #expect(model.packProblem == .needsDownload)
+        service.checks[0].continuation.resume(returning: .installed)
+        await check.value
+        #expect(model.packProblem == nil)
+    }
+
+    @Test func choosingAnotherPairForgetsThePackProblem() async {
+        let service = ControlledService()
+        service.packState = .needsDownload
+        let model = await ready(service)
+        model.selectTarget(.turkish)
+        #expect(model.packProblem == nil)
+    }
+
+    @Test func packsMissingDuringTranslationAreReported() async throws {
+        let service = ControlledService()
+        let model = await ready(service)
+        model.updateSource("Hallo")
+        let task = Task { await model.translate() }
+        try await waitForRequest(service)
+        service.translations[0].continuation.resume(throwing: TranslationServiceError.packsMissing)
+        await task.value
+        #expect(model.packProblem == .needsDownload)
+    }
+
+    @Test(arguments: [TranslationLanguage.dutch, .english, .turkish])
+    func theOneMissingLanguageIsNamed(_ missing: TranslationLanguage) async {
+        let service = ControlledService()
+        service.installedLanguages = Set(TranslationLanguage.allCases).subtracting([missing])
+        let model = TranslationModel(service: service)
+        await model.refreshMissingLanguages()
+        #expect(model.missingLanguages == [missing])
+    }
+
+    @Test func nothingIsMissingWhenAllPacksAreInstalled() async {
+        let service = ControlledService()
+        service.installedLanguages = Set(TranslationLanguage.allCases)
+        let model = TranslationModel(service: service)
+        await model.refreshMissingLanguages()
+        #expect(model.missingLanguages.isEmpty)
+    }
+
+    // Apple reports status per pair. With no working pair there is no way to
+    // tell which pack is absent, so none may be blamed.
+    @Test func noLanguageIsBlamedWhenNoPairWorks() async {
+        let service = ControlledService()
+        service.installedLanguages = [.english]
+        let model = TranslationModel(service: service)
+        await model.refreshMissingLanguages()
+        #expect(model.missingLanguages.isEmpty)
     }
 }
